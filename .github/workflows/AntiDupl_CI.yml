@@ -1,0 +1,78 @@
+name: AntiDupl CI Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+env:
+  VCPKG_DEFAULT_TRIPLET: x64-windows-static
+
+jobs:
+
+  build:
+
+    runs-on: windows-latest
+
+    env:
+      Solution_Name: ./src/AntiDupl.sln
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Unpack source zip
+      shell: pwsh
+      run: |
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory("${{ github.workspace }}\antiDupl-src.zip", "${{ github.workspace }}\_unpacked")
+        Copy-Item -Path "${{ github.workspace }}\_unpacked\*" -Destination "${{ github.workspace }}" -Recurse -Force
+        Remove-Item -Recurse -Force "${{ github.workspace }}\_unpacked"
+        Write-Host "Unpacked. src folder exists: $(Test-Path '${{ github.workspace }}\src\AntiDupl.sln')"
+
+    - name: Read version.txt
+      id: version
+      uses: juliangruber/read-file-action@v1
+      with:
+        path: ./src/version.txt
+
+    - name: Setup MSBuild.exe
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Restore NuGet packages
+      working-directory: ${{env.GITHUB_WORKSPACE}}
+      run: nuget restore ${{env.Solution_Name}}
+
+    - name: Run and cache vcpkg dependecies
+      uses: lukka/run-vcpkg@v11
+      with:
+        vcpkgGitCommitId: 577fda3d913263b81bcc78412d82d025ad31b516
+        vcpkgJsonGlob: src/vcpkg.json
+        runVcpkgInstall: false
+
+    - name: Integrate vcpkg
+      working-directory: ${{env.VCPKG_ROOT}}
+      run: |
+        ${{ github.workspace }}/vcpkg/vcpkg.exe integrate install
+
+    - name: Build Release
+      working-directory: ${{env.GITHUB_WORKSPACE}}
+      run: msbuild /p:Configuration=Release /p:Platform=x64 $env:Solution_Name
+
+    - name: Make release binary and source files
+      working-directory: ${{env.GITHUB_WORKSPACE}}
+      run: |
+        cd cmd
+        .\MakeBin.cmd
+
+    - name: Upload build
+      uses: actions/upload-artifact@v4
+      with:
+        name: "AntiDupl.NET-${{ steps.version.outputs.content }} build"
+        path: |
+              ${{ github.workspace }}\out\bin\AntiDupl.NET-${{ steps.version.outputs.content }}.exe
+              ${{ github.workspace }}\out\bin\AntiDupl.NET-${{ steps.version.outputs.content }}.exe.hash.txt
+              ${{ github.workspace }}\out\bin\AntiDupl.NET-${{ steps.version.outputs.content }}.zip
+              ${{ github.workspace }}\out\bin\AntiDupl.NET-${{ steps.version.outputs.content }}.zip.hash.txt
